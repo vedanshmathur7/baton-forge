@@ -251,8 +251,14 @@ function AssignStep({ handover, items, picks, setPicks, people, onPublish, onBac
   const reassigns = isDemo ? 0 : items.filter((i) => i.kind === 'open' && picks[i.id]).length;
   const comments = isDemo ? 0 : items.filter((i) => (i.kind === 'waiting' || i.kind === 'approval') && picks[i.id]).length;
 
+  const heavy = summary.find(([who, n]) => who !== 'Unassigned' && items.length >= 5 && n / items.length > 0.4);
   return (
     <Stack space="space.200">
+      {heavy && (
+        <SectionMessage appearance="information" title={`${heavy[0]} would take ${heavy[1]} of ${items.length} items`}>
+          <Text>They’re the strongest match for most of this work. Consider spreading lower-priority items to build a backup, so this doesn’t become the next bus-factor risk.</Text>
+        </SectionMessage>
+      )}
       <Inline space="space.100" alignBlock="center">
         {summary.map(([who, n]) => (
           <Tag key={who} text={`${who}: ${n}`} />

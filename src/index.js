@@ -5,12 +5,12 @@ import { Graph } from './engine/graph.js';
 import { buildHandover } from './engine/handover.js';
 import { busFactor, whoKnows, personContext } from './engine/insights.js';
 import { buildDemoGraph } from './demo/northwind.js';
-import { awayPeople, runMigrations, loadGraph, upsertNodes, replaceEdgesFor, clearDemo, graphStats, listHandovers } from './store/db.js';
+import { reportablePeople, erasePerson, awayPeople, runMigrations, loadGraph, upsertNodes, replaceEdgesFor, clearDemo, graphStats, listHandovers } from './store/db.js';
 import { filterHandover, viewerFilter } from './store/permissions.js';
 import { runSync, STATUS_KEY } from './sync/run.js';
 import { publishHandover } from './services/publish.js';
 import { probe as twgProbe, teammatesOf } from './twg/client.js';
-import api, { route } from '@forge/api';
+import api, { route, privacy } from '@forge/api';
 
 
 const syncQueue = new Queue({ key: 'baton-sync' });
@@ -27,6 +27,7 @@ export const enqueueMigrations = async () => {
 // Forge SQL is per installation (Jira and Confluence each have their own database), so every
 // installation keeps its own graph fresh. The hourly trigger just queues the long-running sync.
 export const scheduledSync = async () => {
+  await reportPersonalData().catch((e) => console.warn('[baton:privacy] report failed', String(e.message || e)));
   const status = (await kvs.get(STATUS_KEY)) || {};
   if (status.state === 'running' && Date.now() - new Date(status.updatedAt || 0).getTime() < 15 * 60_000) return;
   await syncQueue.push([{ body: { days: 180 } }]);
@@ -45,6 +46,23 @@ export const migrate = async () => {
   }
   throw lastError;
 };
+
+// Personal data reporting: Atlassian tells us which accounts were closed; we erase them.
+async function reportPersonalData() {
+  await runMigrations();
+  const people = await reportablePeople();
+  let closed = 0;
+  for (let i = 0; i < people.length; i += 90) {
+    const updates = await privacy.reportPersonalData(people.slice(i, i + 90));
+    for (const u of updates || []) {
+      if (u.status === 'closed') {
+        await erasePerson(u.accountId);
+        closed += 1;
+      }
+    }
+  }
+  console.log('[baton:privacy] reported', people.length, 'accounts, erased', closed);
+}
 
 // ── Async graph sync ───────────────────────────────────────────────────
 export const syncWorker = async (event) => {

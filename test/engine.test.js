@@ -97,3 +97,15 @@ test('people who are away are never suggested as successors', () => {
   const all = h.sections.openWork.flatMap((i) => i.successors.map((s) => s.personId));
   assert.ok(all.length > 0 && !all.includes('person:demo-arjun'));
 });
+
+test('balance() hands near-ties to the runner-up once the top match holds their share', async () => {
+  const { balance } = await import('../src/engine/handover.js');
+  const mk = (n, alt) => ({ id: `i${n}`, urgency: 10 - n, successors: [{ personId: 'a', name: 'Ann', score: 0.6, reasons: ['x'] }, { personId: 'b', name: 'Bob', score: alt, reasons: ['y'] }] });
+  const items = [mk(1, 0.55), mk(2, 0.55), mk(3, 0.55), mk(4, 0.55), mk(5, 0.2)];
+  balance(items, { share: 0.4 }); // cap = max(3, 2) = 3
+  const tops = items.map((i) => i.successors[0].name);
+  assert.deepEqual(tops.slice(0, 3), ['Ann', 'Ann', 'Ann']);
+  assert.equal(tops[3], 'Bob', 'near-tie goes to the runner-up');
+  assert.ok(items[3].successors[0].reasons.some((r) => r.startsWith('balances workload')));
+  assert.equal(tops[4], 'Ann', 'a weak runner-up (gap > 0.15) is never forced');
+});

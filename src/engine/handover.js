@@ -29,6 +29,7 @@ export function buildHandover(g, personId, { now = Date.now(), withSuccessors = 
     for (const duty of sections.recurringDuties) {
       duty.successors = duty.sampleNodeId ? rankSuccessors(g, duty.sampleNodeId, personId, { now, teammates, exclude: away }) : [];
     }
+    balance([...sections.openWork, ...sections.hiddenCommitments, ...sections.knowledge, ...sections.recurringDuties]);
   }
 
   return {
@@ -198,4 +199,26 @@ function collaborators(g, personId, now) {
     .map(([id, items]) => ({ id: `collab:${id}`, kind: 'person', nodeId: id, title: name(g, id), reasons: [`${items.size} shared items`], shared: items.size }))
     .sort((a, b) => b.shared - a.shared)
     .slice(0, 6);
+}
+
+// Spread work: nobody should inherit most of a handover just because they are everyone's top
+// match. Most urgent items keep their best match; once someone holds their share, a close
+// runner-up (within 0.15) takes the item instead, and the UI says why.
+export function balance(items, { share = 0.4, margin = 0.15 } = {}) {
+  const cap = Math.max(3, Math.ceil(items.length * share));
+  const load = new Map();
+  for (const item of [...items].sort((a, b) => (b.urgency || 0) - (a.urgency || 0))) {
+    const [top, ...rest] = item.successors || [];
+    if (!top) continue;
+    let pick = top;
+    if ((load.get(top.personId) || 0) >= cap) {
+      const alt = rest.find((s) => top.score - s.score <= margin && (load.get(s.personId) || 0) < cap);
+      if (alt) {
+        pick = { ...alt, reasons: [...alt.reasons.slice(0, 1), `balances workload (${top.name} already has ${load.get(top.personId)})`] };
+        item.successors = [pick, ...item.successors.filter((s) => s.personId !== alt.personId)];
+      }
+    }
+    load.set(pick.personId, (load.get(pick.personId) || 0) + 1);
+  }
+  return items;
 }

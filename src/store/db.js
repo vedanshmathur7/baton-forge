@@ -155,6 +155,22 @@ export async function moveAssignment(issueId, fromId, toId) {
     .execute();
 }
 
+// Personal data reporting (GDPR): real people we hold data about, and erasure of closed accounts.
+export async function reportablePeople() {
+  const r = await sql.executeRaw(`SELECT id, updated_at FROM nodes WHERE type = 'person' AND id NOT LIKE '%demo-%'`);
+  return r.rows.map((x) => ({ accountId: x.id.replace(/^person:/, ''), updatedAt: new Date(`${String(x.updated_at).replace(' ', 'T')}Z`).toISOString() }));
+}
+
+export async function erasePerson(accountId) {
+  const id = `person:${accountId}`;
+  await sql.prepare('DELETE FROM edges WHERE src = ? OR dst = ?').bindParams(id, id).execute();
+  await sql.prepare('DELETE FROM nodes WHERE id = ?').bindParams(id).execute();
+  // Handover records keep the plan for audit, but drop the closed person's identity from them.
+  await sql.prepare(`UPDATE handovers SET person_id = 'person:erased', plan = JSON_OBJECT('erased', true) WHERE person_id = ?`).bindParams(id).execute();
+  await sql.prepare(`UPDATE audit_log SET from_id = 'person:erased' WHERE from_id = ?`).bindParams(id).execute();
+  await sql.prepare(`UPDATE audit_log SET to_id = 'person:erased' WHERE to_id = ?`).bindParams(id).execute();
+}
+
 export async function listHandovers() {
   const r = await sql.executeRaw('SELECT id, person_id, reason, start_date, end_date, status, result, created_at FROM handovers ORDER BY created_at DESC LIMIT 50');
   return r.rows.map((x) => ({ ...x, result: fromRow(x.result) }));
