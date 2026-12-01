@@ -25,13 +25,22 @@ const RISK = { high: 'removed', medium: 'moved', low: 'success' };
 const card = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised' });
 const page = xcss({ padding: 'space.300', maxWidth: '1100px' });
 
+// Short facts render as tags; longer sentences (e.g. "Meera Iyer asked them 3d ago") as text,
+// so nothing gets truncated.
 function Reasons({ reasons = [] }) {
+  const short = reasons.filter((r) => r.length <= 22);
+  const long = reasons.filter((r) => r.length > 22);
   return (
-    <TagGroup>
-      {reasons.map((r) => (
-        <Tag key={r} text={r} />
-      ))}
-    </TagGroup>
+    <Stack space="space.050">
+      {long.length > 0 && <Text>{long.join(' · ')}</Text>}
+      {short.length > 0 && (
+        <TagGroup>
+          {short.map((r) => (
+            <Tag key={r} text={r} />
+          ))}
+        </TagGroup>
+      )}
+    </Stack>
   );
 }
 
@@ -161,12 +170,12 @@ function WhoStep({ form, setForm, people, onNext, onCancel }) {
       <Inline space="space.200">
         <Stack space="space.075">
           <Label labelFor="start">From</Label>
-          <DatePicker id="start" value={form.startDate} onChange={(v) => setForm({ ...form, startDate: v })} />
+          <DatePicker id="start" placeholder="Today" value={form.startDate} onChange={(v) => setForm({ ...form, startDate: v })} />
         </Stack>
         {form.reason === 'leave' && (
           <Stack space="space.075">
             <Label labelFor="end">Back on</Label>
-            <DatePicker id="end" value={form.endDate} onChange={(v) => setForm({ ...form, endDate: v })} />
+            <DatePicker id="end" placeholder="Not sure yet" value={form.endDate} onChange={(v) => setForm({ ...form, endDate: v })} />
           </Stack>
         )}
       </Inline>

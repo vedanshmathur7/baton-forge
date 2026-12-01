@@ -168,8 +168,16 @@ function recurringDuties(g, personId) {
     }
   }
 
+  // Same transitions seen through two lenses (issue type and its label) are one duty.
+  const seen = new Set();
   return [...buckets.entries()]
     .filter(([, b]) => b.mine >= 3 && b.mine / b.total >= 0.6)
+    .filter(([, b]) => {
+      const sig = `${b.mine}/${b.total}`;
+      if (seen.has(sig)) return false;
+      seen.add(sig);
+      return true;
+    })
     .map(([key, b]) => ({
       id: `duty:${key}`,
       kind: 'duty',
