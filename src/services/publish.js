@@ -80,18 +80,25 @@ function pageBody(plan, handover) {
 async function createPage(plan, handover) {
   const spaceId = plan.spaceId || (await firstSpaceId());
   if (!spaceId) return null;
-  const title = `Handover: ${plan.personName} · ${new Date().toISOString().slice(0, 10)}`;
-  const res = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ spaceId, status: 'current', title, body: { representation: 'storage', value: pageBody(plan, handover) } }),
-  });
-  if (!res.ok) {
-    console.warn('Confluence page create failed', res.status, await res.text());
-    return null;
+  const base = `Handover: ${plan.personName} · ${new Date().toISOString().slice(0, 10)}`;
+  // Confluence titles are unique per space: a second handover on the same day gets "(2)", "(3)"…
+  for (let n = 1; n <= 6; n++) {
+    const title = n === 1 ? base : `${base} (${n})`;
+    const res = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ spaceId, status: 'current', title, body: { representation: 'storage', value: pageBody(plan, handover) } }),
+    });
+    if (res.ok) {
+      const p = await res.json();
+      return { id: p.id, title, url: p._links?.base && p._links?.webui ? `${p._links.base}${p._links.webui}` : undefined };
+    }
+    const text = await res.text();
+    if (res.status === 400 && /already exists/i.test(text)) continue;
+    console.warn('Confluence page create failed', res.status, text.slice(0, 300));
+    return { error: res.status === 403 ? 'You can’t create pages in that space.' : `Confluence returned ${res.status}.` };
   }
-  const p = await res.json();
-  return { id: p.id, title, url: p._links?.base && p._links?.webui ? `${p._links.base}${p._links.webui}` : undefined };
+  return { error: 'Too many handover pages with this title today.' };
 }
 
 export async function publishHandover(plan, handover, actorAccountId) {

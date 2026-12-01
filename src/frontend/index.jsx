@@ -330,6 +330,11 @@ function DoneStep({ result, personName, onHome }) {
           {result.page?.url && <Link href={result.page.url} openNewTab>Open the handover page in Confluence</Link>}
         </Stack>
       </SectionMessage>
+      {(!result.page || result.page.error) && (
+        <SectionMessage appearance="warning" title="The Confluence page wasn’t created">
+          <Text>{result.page?.error || 'Confluence didn’t respond.'} Everything else was published. Pick another space and publish again to get the page.</Text>
+        </SectionMessage>
+      )}
       <Text>Tip: anyone can now ask the Baton agent in Rovo “What did {personName} hand over to me?”</Text>
       <Button onClick={onHome}>Back to Baton</Button>
     </Stack>
