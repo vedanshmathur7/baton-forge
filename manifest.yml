@@ -1,0 +1,180 @@
+modules:
+  # ── UI ────────────────────────────────────────────────────────────────
+  jira:globalPage:
+    - key: baton-home
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Baton
+      icon: resource:assets;baton.svg
+
+  jira:dashboardGadget:
+    - key: baton-radar-gadget
+      title: Baton · Bus-Factor Radar
+      description: Where knowledge sits with a single person.
+      thumbnail: resource:assets;baton.svg
+      resource: gadget
+      resolver:
+        function: resolver
+      render: native
+
+  # ── Rovo agent + reusable actions (also exposed as MCP tools) ─────────
+  rovo:agent:
+    - key: baton-agent
+      name: Baton
+      description: Hands over work and knowledge when someone leaves, goes on leave,
+        or changes teams.
+      prompt: resource:prompts;agent.txt
+      conversationStarters:
+        - What is being handed over to me?
+        - Who knows the most about the billing epic?
+        - Where is our bus-factor risk?
+      actions:
+        - baton-get-handover
+        - baton-who-knows
+        - baton-bus-factor
+        - baton-person-context
+
+  rovo:mcp:
+    - key: baton-mcp
+      name: Baton
+      tools:
+        - baton-get-handover
+        - baton-who-knows
+        - baton-bus-factor
+        - baton-person-context
+
+  action:
+    - key: baton-get-handover
+      name: Get handover
+      function: action-get-handover
+      actionVerb: GET
+      description: |
+        Returns the handover pack for a person: open work, hidden commitments (unanswered
+        mentions, pending approvals), knowledge they hold (pages), recurring duties, key
+        collaborators, and the suggested successor for each item, with the reason for each.
+      inputs:
+        person:
+          title: Person
+          type: string
+          required: true
+          description: Display name or Atlassian accountId of the person handing over.
+    - key: baton-who-knows
+      name: Who knows
+      function: action-who-knows
+      actionVerb: GET
+      description: |
+        Finds the people with the most context on a topic, issue key, epic, component or
+        label, ranked by how closely they have worked on it, with evidence.
+      inputs:
+        topic:
+          title: Topic
+          type: string
+          required: true
+          description: Issue key (e.g. BILL-12), epic, component, label or free-text topic.
+    - key: baton-bus-factor
+      name: Bus factor
+      function: action-bus-factor
+      actionVerb: GET
+      description: |
+        Lists areas (epics, components) where most of the activity comes from a single
+        person, which means knowledge would be lost if they left.
+      inputs:
+        project:
+          title: Project key
+          type: string
+          required: false
+          description: Optional Jira project key to limit the analysis.
+    - key: baton-person-context
+      name: Person context
+      function: action-person-context
+      actionVerb: GET
+      description: |
+        Returns the context graph around one person: what they work on, own, and who
+        they collaborate with most.
+      inputs:
+        person:
+          title: Person
+          type: string
+          required: true
+          description: Display name or Atlassian accountId.
+
+  # ── Storage (graph lives here: nodes + edges) ─────────────────────────
+  sql:
+    - key: main
+      engine: mysql
+
+  # ── Async graph sync + schema migrations ──────────────────────────────
+  consumer:
+    - key: sync-consumer
+      queue: baton-sync
+      function: sync-worker
+    - key: migration-consumer
+      queue: baton-migrations
+      function: migrate
+
+  scheduledTrigger:
+    - key: hourly-sync
+      function: scheduled-sync
+      interval: hour
+
+  trigger:
+    - key: on-install
+      function: enqueue-migrations
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+
+  function:
+    - key: resolver
+      handler: index.resolver
+    - key: action-get-handover
+      handler: index.getHandoverAction
+    - key: action-who-knows
+      handler: index.whoKnowsAction
+    - key: action-bus-factor
+      handler: index.busFactorAction
+    - key: action-person-context
+      handler: index.personContextAction
+    - key: sync-worker
+      handler: index.syncWorker
+      timeoutSeconds: 900
+    - key: migrate
+      handler: index.migrate
+      timeoutSeconds: 900
+    - key: enqueue-migrations
+      handler: index.enqueueMigrations
+    - key: scheduled-sync
+      handler: index.scheduledSync
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: gadget
+    path: src/frontend/gadget.jsx
+  - key: prompts
+    path: prompts
+  - key: assets
+    path: assets
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:page:confluence
+    - read:space:confluence
+    - write:page:confluence
+    - read:graph:user:atlassian
+    - read:graph:team:atlassian
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+
+app:
+  runtime:
+    name: nodejs24.x
+    architecture: arm64
+    memoryMB: 512
+  id: ari:cloud:ecosystem::app/c8b2b867-afed-44c1-a193-44070c4b8c31

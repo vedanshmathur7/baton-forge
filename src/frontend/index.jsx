@@ -1,0 +1,438 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import ForgeReconciler, {
+  Box, Stack, Inline, Heading, Text, Button, LoadingButton, ButtonGroup, Select, RadioGroup, DatePicker, Label,
+  Lozenge, Badge, Tag, TagGroup, SectionMessage, EmptyState, Spinner, ProgressTracker, DynamicTable,
+  Tabs, TabList, Tab, TabPanel, Checkbox, Link, xcss,
+} from '@forge/react';
+import { invoke } from '@forge/bridge';
+
+const STEPS = ['Who & why', 'Review context', 'Assign successors', 'Done'];
+const REASONS = [
+  { name: 'reason', value: 'leave', label: 'Going on leave' },
+  { name: 'reason', value: 'exit', label: 'Leaving the company' },
+  { name: 'reason', value: 'move', label: 'Changing teams' },
+];
+const SECTIONS = [
+  ['openWork', 'Open work', 'Assigned to them and not done yet.'],
+  ['hiddenCommitments', 'Waiting on them', 'Someone asked them something or needs their approval.'],
+  ['knowledge', 'Knowledge', 'Pages they wrote or mostly maintain.'],
+  ['recurringDuties', 'Recurring duties', 'Things they do every time, found in workflow history.'],
+  ['collaborators', 'Who to ask', 'People they worked with most in the last 90 days.'],
+];
+const CONFIDENCE = { high: 'success', medium: 'inprogress', low: 'default' };
+const RISK = { high: 'removed', medium: 'moved', low: 'success' };
+
+const card = xcss({ padding: 'space.200', borderRadius: 'border.radius.200', backgroundColor: 'elevation.surface.raised', boxShadow: 'elevation.shadow.raised' });
+const page = xcss({ padding: 'space.300', maxWidth: '1100px' });
+
+function Reasons({ reasons = [] }) {
+  return (
+    <TagGroup>
+      {reasons.map((r) => (
+        <Tag key={r} text={r} />
+      ))}
+    </TagGroup>
+  );
+}
+
+// ── Home ────────────────────────────────────────────────────────────────
+function Home({ status, onStart, onRefresh }) {
+  const [busy, setBusy] = useState(null);
+  const [areas, setAreas] = useState(null);
+  const stats = status.stats || { nodes: {}, edges: 0 };
+  const people = stats.nodes.person || 0;
+  const mapped = (stats.nodes.issue || 0) + (stats.nodes.page || 0);
+  const sync = status.sync || {};
+
+  useEffect(() => {
+    if (mapped) invoke('busFactor', {}).then((a) => setAreas(a.slice(0, 4)));
+  }, [mapped]);
+
+  const act = async (name, fn) => {
+    setBusy(name);
+    try {
+      await invoke(fn);
+    } finally {
+      setBusy(null);
+      onRefresh();
+    }
+  };
+
+  if (!mapped) {
+    return (
+      <EmptyState
+        header="Baton hasn’t mapped your team yet"
+        description="Baton scans Jira and Confluence to learn who works on what. It takes a minute or two. You can also load a demo team to try it straight away."
+        primaryAction={<LoadingButton appearance="primary" isLoading={busy === 'sync'} onClick={() => act('sync', 'startSync')}>Scan this site</LoadingButton>}
+        secondaryAction={<LoadingButton isLoading={busy === 'demo'} onClick={() => act('demo', 'loadDemo')}>Load demo team</LoadingButton>}
+      />
+    );
+  }
+
+  return (
+    <Stack space="space.300">
+      <Box xcss={card}>
+        <Inline spread="space-between" alignBlock="center">
+          <Stack space="space.050">
+            <Heading size="medium">Someone handing over their work?</Heading>
+            <Text>Baton finds everything they own, who’s waiting on them, and who should pick each piece up.</Text>
+          </Stack>
+          <Button appearance="primary" onClick={onStart}>Start a handover</Button>
+        </Inline>
+      </Box>
+
+      <Inline space="space.200" alignBlock="center">
+        <Text>
+          <Badge>{people}</Badge> people · <Badge>{stats.nodes.issue || 0}</Badge> issues · <Badge>{stats.nodes.page || 0}</Badge> pages mapped
+        </Text>
+        {sync.state === 'running' || sync.state === 'queued' ? (
+          <Inline space="space.100" alignBlock="center">
+            <Spinner size="small" />
+            <Text>Scanning… {sync.issues || 0} issues, {sync.pages || 0} pages</Text>
+          </Inline>
+        ) : (
+          <ButtonGroup>
+            <LoadingButton appearance="subtle" isLoading={busy === 'sync'} onClick={() => act('sync', 'startSync')}>Rescan</LoadingButton>
+            {stats.nodes.person && <LoadingButton appearance="subtle" isLoading={busy === 'demo'} onClick={() => act('demo', 'loadDemo')}>Reload demo team</LoadingButton>}
+          </ButtonGroup>
+        )}
+      </Inline>
+      {sync.state === 'error' && <SectionMessage appearance="error" title="The last scan failed"><Text>{sync.error}</Text></SectionMessage>}
+
+      <Box xcss={card}>
+        <Stack space="space.150">
+          <Heading size="small">Bus-factor radar</Heading>
+          <Text>Areas where most of the work comes from one person. Fix these before anyone leaves.</Text>
+          {!areas ? (
+            <Spinner />
+          ) : areas.length === 0 ? (
+            <Text>No single-person risks found.</Text>
+          ) : (
+            <DynamicTable
+              head={{ cells: [{ key: 'a', content: 'Area' }, { key: 'p', content: 'Mostly held by' }, { key: 'b', content: 'Backup' }, { key: 'r', content: 'Risk' }] }}
+              rows={areas.map((a) => ({
+                key: a.id,
+                cells: [
+                  { key: 'a', content: `${a.label} (${a.kind})` },
+                  { key: 'p', content: `${a.top.name} · ${Math.round(a.top.share * 100)}%` },
+                  { key: 'b', content: a.backup?.name || '—' },
+                  { key: 'r', content: <Lozenge appearance={RISK[a.risk]}>{a.risk}</Lozenge> },
+                ],
+              }))}
+            />
+          )}
+        </Stack>
+      </Box>
+
+      {status.handovers?.length > 0 && (
+        <Stack space="space.100">
+          <Heading size="small">Recent handovers</Heading>
+          <DynamicTable
+            head={{ cells: [{ key: 'w', content: 'Person' }, { key: 'r', content: 'Reason' }, { key: 'd', content: 'Created' }, { key: 'p', content: 'Page' }] }}
+            rows={status.handovers.map((h) => ({
+              key: h.id,
+              cells: [
+                { key: 'w', content: h.result?.personName || h.person_id.replace(/^person:(demo-)?/, '') },
+                { key: 'r', content: REASONS.find((x) => x.value === h.reason)?.label || h.reason },
+                { key: 'd', content: String(h.created_at).slice(0, 10) },
+                { key: 'p', content: h.result?.page?.url ? <Link href={h.result.page.url} openNewTab>Open</Link> : '—' },
+              ],
+            }))}
+          />
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+// ── Step 1 ──────────────────────────────────────────────────────────────
+function WhoStep({ form, setForm, people, onNext, onCancel }) {
+  const options = people.map((p) => ({ label: `${p.name}${p.title ? ` · ${p.title}` : ''}${p.demo ? ' (demo)' : ''}`, value: p.id }));
+  return (
+    <Stack space="space.250">
+      <Stack space="space.075">
+        <Label labelFor="person">Who is handing over?</Label>
+        <Select inputId="person" options={options} value={options.find((o) => o.value === form.personId)} onChange={(o) => setForm({ ...form, personId: o?.value, personName: people.find((p) => p.id === o?.value)?.name })} placeholder="Search people" />
+      </Stack>
+      <Stack space="space.075">
+        <Label labelFor="reason">Why?</Label>
+        <RadioGroup name="reason" options={REASONS} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+      </Stack>
+      <Inline space="space.200">
+        <Stack space="space.075">
+          <Label labelFor="start">From</Label>
+          <DatePicker id="start" value={form.startDate} onChange={(v) => setForm({ ...form, startDate: v })} />
+        </Stack>
+        {form.reason === 'leave' && (
+          <Stack space="space.075">
+            <Label labelFor="end">Back on</Label>
+            <DatePicker id="end" value={form.endDate} onChange={(v) => setForm({ ...form, endDate: v })} />
+          </Stack>
+        )}
+      </Inline>
+      <ButtonGroup>
+        <Button appearance="primary" isDisabled={!form.personId} onClick={onNext}>Find their context</Button>
+        <Button appearance="subtle" onClick={onCancel}>Cancel</Button>
+      </ButtonGroup>
+    </Stack>
+  );
+}
+
+// ── Step 2 ──────────────────────────────────────────────────────────────
+function ReviewStep({ handover, included, setIncluded, onNext, onBack }) {
+  const s = handover.sections;
+  // Items start included (undefined), so the first click must set false, not !undefined.
+  const toggle = (id) => setIncluded({ ...included, [id]: included[id] === false });
+  const setAll = (items, on) => setIncluded({ ...included, ...Object.fromEntries(items.map((i) => [i.id, on])) });
+  const rows = (items, selectable) =>
+    items.map((i) => ({
+      key: i.id,
+      cells: [
+        { key: 'c', content: selectable ? <Checkbox isChecked={included[i.id] !== false} onChange={() => toggle(i.id)} label="" /> : '' },
+        { key: 't', content: i.url ? <Link href={i.url} openNewTab>{i.key ? `${i.key} ${i.title}` : i.title}</Link> : <Text>{i.key ? `${i.key} ${i.title}` : i.title}</Text> },
+        { key: 'r', content: <Reasons reasons={i.reasons} /> },
+      ],
+    }));
+  const total = SECTIONS.slice(0, 4).reduce((n, [k]) => n + s[k].length, 0);
+
+  return (
+    <Stack space="space.200">
+      <SectionMessage appearance="information" title={`Baton found ${total} things ${handover.person.name} is holding`}>
+        <Text>Untick anything that doesn’t need a new owner. Each row says why it’s here.{handover.hiddenForPermissions ? ` ${handover.hiddenForPermissions} item(s) are hidden because you can’t view them.` : ''}</Text>
+      </SectionMessage>
+      <Tabs id="sections">
+        <TabList>
+          {SECTIONS.map(([k, label]) => (
+            <Tab key={k}>{`${label} (${s[k].length})`}</Tab>
+          ))}
+        </TabList>
+        {SECTIONS.map(([k, , help]) => (
+          <TabPanel key={k}>
+            <Stack space="space.100">
+              <Inline spread="space-between" alignBlock="center">
+                <Text>{help}</Text>
+                {k !== 'collaborators' && s[k].length > 1 && (
+                  <ButtonGroup>
+                    <Button appearance="subtle" spacing="compact" onClick={() => setAll(s[k], true)}>Select all</Button>
+                    <Button appearance="subtle" spacing="compact" onClick={() => setAll(s[k], false)}>Select none</Button>
+                  </ButtonGroup>
+                )}
+              </Inline>
+              {s[k].length ? (
+                <DynamicTable head={{ cells: [{ key: 'c', content: '' }, { key: 't', content: 'Item' }, { key: 'r', content: 'Why it’s here' }] }} rows={rows(s[k], k !== 'collaborators')} />
+              ) : (
+                <Text>Nothing here.</Text>
+              )}
+            </Stack>
+          </TabPanel>
+        ))}
+      </Tabs>
+      <ButtonGroup>
+        <Button appearance="primary" onClick={onNext}>Choose successors</Button>
+        <Button appearance="subtle" onClick={onBack}>Back</Button>
+      </ButtonGroup>
+    </Stack>
+  );
+}
+
+// ── Step 3 ──────────────────────────────────────────────────────────────
+function AssignStep({ handover, items, picks, setPicks, people, onPublish, onBack, publishing, spaces, spaceId, setSpaceId }) {
+  const spaceOptions = (spaces || []).map((s) => ({ label: `${s.name} (${s.key})`, value: s.id }));
+  const options = people.filter((p) => p.id !== handover.person.id).map((p) => ({ label: p.name, value: p.id }));
+  const summary = useMemo(() => {
+    const m = new Map();
+    for (const i of items) {
+      const who = people.find((p) => p.id === picks[i.id])?.name || 'Unassigned';
+      m.set(who, (m.get(who) || 0) + 1);
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [items, picks, people]);
+  const isDemo = handover.person.id.includes('demo-');
+  const reassigns = isDemo ? 0 : items.filter((i) => i.kind === 'open' && picks[i.id]).length;
+  const comments = isDemo ? 0 : items.filter((i) => (i.kind === 'waiting' || i.kind === 'approval') && picks[i.id]).length;
+
+  return (
+    <Stack space="space.200">
+      <Inline space="space.100" alignBlock="center">
+        {summary.map(([who, n]) => (
+          <Tag key={who} text={`${who}: ${n}`} />
+        ))}
+      </Inline>
+      <DynamicTable
+        head={{ cells: [{ key: 't', content: 'Item', width: 34 }, { key: 's', content: 'Hand to', width: 24 }, { key: 'w', content: 'Why them', width: 42 }] }}
+        rows={items.map((i) => {
+          const top = i.successors?.find((x) => x.personId === picks[i.id]);
+          return {
+            key: i.id,
+            cells: [
+              { key: 't', content: <Text>{i.key ? `${i.key} ${i.title}` : i.title}</Text> },
+              { key: 's', content: <Select options={options} value={options.find((o) => o.value === picks[i.id])} onChange={(o) => setPicks({ ...picks, [i.id]: o?.value })} placeholder="Choose…" /> },
+              {
+                key: 'w',
+                content: top ? (
+                  <Stack space="space.050">
+                    <Inline>
+                      <Lozenge appearance={CONFIDENCE[top.confidence]}>{`${top.confidence} confidence`}</Lozenge>
+                    </Inline>
+                    <Text>{top.reasons.join(' · ')}</Text>
+                  </Stack>
+                ) : (
+                  <Text>Your choice</Text>
+                ),
+              },
+            ],
+          };
+        })}
+      />
+      {spaceOptions.length > 0 && (
+        <Stack space="space.075">
+          <Label labelFor="space">Save the handover page in</Label>
+          <Select inputId="space" options={spaceOptions} value={spaceOptions.find((o) => o.value === spaceId)} onChange={(o) => setSpaceId(o?.value)} />
+        </Stack>
+      )}
+      <SectionMessage appearance="warning" title="Nothing changes until you publish">
+        <Text>
+          {isDemo
+            ? 'This is the demo team, so no Jira issues will change. Publishing creates a real Confluence handover page with every item and its new owner.'
+            : `Publishing will reassign ${reassigns} Jira issue(s), leave a hand-off comment on ${comments} issue(s) where someone is waiting, and create a Confluence handover page. Every change is made under your name and logged.`}
+        </Text>
+      </SectionMessage>
+      <ButtonGroup>
+        <LoadingButton appearance="primary" isLoading={publishing} onClick={onPublish}>Publish handover</LoadingButton>
+        <Button appearance="subtle" onClick={onBack}>Back</Button>
+      </ButtonGroup>
+    </Stack>
+  );
+}
+
+// ── Step 4 ──────────────────────────────────────────────────────────────
+function DoneStep({ result, personName, onHome }) {
+  return (
+    <Stack space="space.200">
+      <SectionMessage appearance="success" title={`${personName}’s handover is published`}>
+        <Stack space="space.050">
+          <Text>{result.reassigned.length} issue(s) reassigned · {result.commented.length} people told who’s picking up · {result.skipped.length} item(s) recorded on the page{result.failed.length ? ` · ${result.failed.length} failed` : ''}</Text>
+          {result.page?.url && <Link href={result.page.url} openNewTab>Open the handover page in Confluence</Link>}
+        </Stack>
+      </SectionMessage>
+      <Text>Tip: anyone can now ask the Baton agent in Rovo “What did {personName} hand over to me?”</Text>
+      <Button onClick={onHome}>Back to Baton</Button>
+    </Stack>
+  );
+}
+
+// ── App ─────────────────────────────────────────────────────────────────
+function App() {
+  const [status, setStatus] = useState(null);
+  const [step, setStep] = useState(-1);
+  const [people, setPeople] = useState([]);
+  const [form, setForm] = useState({ reason: 'leave' });
+  const [handover, setHandover] = useState(null);
+  const [included, setIncluded] = useState({});
+  const [picks, setPicks] = useState({});
+  const [publishing, setPublishing] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [spaces, setSpaces] = useState(null);
+  const [spaceId, setSpaceId] = useState(null);
+
+  const refresh = () => invoke('status').then(setStatus).catch((e) => setError(String(e.message || e)));
+  useEffect(() => {
+    refresh();
+    invoke('twgProbe').catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (status?.sync?.state !== 'running' && status?.sync?.state !== 'queued') return undefined;
+    const t = setTimeout(refresh, 3000);
+    return () => clearTimeout(t);
+  }, [status]);
+
+  const start = async () => {
+    setPeople(await invoke('people'));
+    setForm({ reason: 'leave' });
+    setStep(0);
+  };
+
+  const review = async () => {
+    setStep(1);
+    setHandover(null);
+    const h = await invoke('handover', { personId: form.personId });
+    setHandover(h);
+    setIncluded({});
+  };
+
+  const assignable = handover ? ['openWork', 'hiddenCommitments', 'knowledge', 'recurringDuties'].flatMap((k) => handover.sections[k]).filter((i) => included[i.id] !== false) : [];
+
+  const toAssign = () => {
+    const p = {};
+    for (const i of assignable) p[i.id] = picks[i.id] ?? i.successors?.[0]?.personId;
+    setPicks(p);
+    setStep(2);
+    if (!spaces) {
+      invoke('spaces').then((list) => {
+        setSpaces(list);
+        if (list?.length && !spaceId) setSpaceId(list[0].id);
+      }).catch(() => setSpaces([]));
+    }
+  };
+
+  const publish = async () => {
+    setPublishing(true);
+    try {
+      const plan = {
+        personId: form.personId,
+        personName: form.personName,
+        reason: form.reason,
+        startDate: form.startDate,
+        endDate: form.endDate,
+        spaceId,
+        assignments: assignable.map((i) => ({ itemId: i.id, nodeId: i.nodeId, kind: i.kind, key: i.key, title: i.title, toId: picks[i.id], toName: people.find((p) => p.id === picks[i.id])?.name })),
+      };
+      setResult(await invoke('publish', { plan }));
+      setStep(3);
+    } catch (e) {
+      setError(String(e.message || e));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const home = () => {
+    setStep(-1);
+    setResult(null);
+    refresh();
+  };
+
+  return (
+    <Box xcss={page}>
+      <Stack space="space.300">
+        <Stack space="space.050">
+          <Heading size="large">Baton</Heading>
+          <Text>Hand over work and knowledge, so nothing gets dropped.</Text>
+        </Stack>
+        {error && <SectionMessage appearance="error" title="Something went wrong"><Text>{error}</Text></SectionMessage>}
+        {!status ? (
+          <Spinner size="large" />
+        ) : step < 0 ? (
+          <Home status={status} onStart={start} onRefresh={refresh} />
+        ) : (
+          <Stack space="space.300">
+            <ProgressTracker items={STEPS.map((label, i) => ({ id: label, label, percentageComplete: i < step ? 100 : 0, status: i < step ? 'visited' : i === step ? 'current' : 'unvisited' }))} />
+            {step === 0 && <WhoStep form={form} setForm={setForm} people={people} onNext={review} onCancel={home} />}
+            {step === 1 && (handover ? <ReviewStep handover={handover} included={included} setIncluded={setIncluded} onNext={toAssign} onBack={() => setStep(0)} /> : (
+              <Inline space="space.100" alignBlock="center"><Spinner /><Text>Mapping {form.personName}’s work, conversations and pages…</Text></Inline>
+            ))}
+            {step === 2 && <AssignStep handover={handover} items={assignable} picks={picks} setPicks={setPicks} people={people} onPublish={publish} onBack={() => setStep(1)} publishing={publishing} spaces={spaces} spaceId={spaceId} setSpaceId={setSpaceId} />}
+            {step === 3 && result && <DoneStep result={result} personName={form.personName} onHome={home} />}
+          </Stack>
+        )}
+      </Stack>
+    </Box>
+  );
+}
+
+ForgeReconciler.render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);
