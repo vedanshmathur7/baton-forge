@@ -5,7 +5,7 @@ import { Graph } from './engine/graph.js';
 import { buildHandover } from './engine/handover.js';
 import { busFactor, whoKnows, personContext } from './engine/insights.js';
 import { buildDemoGraph } from './demo/northwind.js';
-import { reportablePeople, erasePerson, awayPeople, runMigrations, loadGraph, upsertNodes, replaceEdgesFor, clearDemo, graphStats, listHandovers } from './store/db.js';
+import { reportablePeople, erasePerson, awayPeople, runMigrations, loadGraph, upsertNodes, replaceEdgesForMany, clearDemo, graphStats, listHandovers } from './store/db.js';
 import { filterHandover, viewerFilter } from './store/permissions.js';
 import { runSync, STATUS_KEY } from './sync/run.js';
 import { publishHandover } from './services/publish.js';
@@ -49,6 +49,10 @@ export const migrate = async () => {
 
 // Personal data reporting: Atlassian tells us which accounts were closed; we erase them.
 async function reportPersonalData() {
+  // Daily is plenty for account closures, and keeps metered SQL usage low.
+  const last = await kvs.get('privacy-last');
+  if (last && Date.now() - new Date(last).getTime() < 23 * 3600_000) return;
+  await kvs.set('privacy-last', new Date().toISOString());
   await runMigrations();
   const people = await reportablePeople();
   let closed = 0;
@@ -80,7 +84,7 @@ ui.define('status', async () => {
 
 ui.define('startSync', async ({ payload }) => {
   await kvs.set(STATUS_KEY, { state: 'queued', issues: 0, pages: 0, updatedAt: new Date().toISOString() });
-  const { jobId } = await syncQueue.push([{ body: { projects: payload?.projects || [], days: payload?.days || 180 } }]);
+  const { jobId } = await syncQueue.push([{ body: { projects: payload?.projects || [], days: payload?.days || 180, full: true } }]);
   return { jobId };
 });
 
@@ -94,7 +98,7 @@ ui.define('loadDemo', async () => {
     if (!byItem.has(item)) byItem.set(item, []);
     byItem.get(item).push(e);
   }
-  for (const [item, list] of byItem) await replaceEdgesFor(item, list);
+  await replaceEdgesForMany([...byItem.entries()].map(([itemId, edges]) => ({ itemId, edges })));
   return graphStats();
 });
 

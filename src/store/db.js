@@ -1,4 +1,5 @@
 import { sql, migrationRunner } from '@forge/sql';
+import { kvs } from '@forge/kvs';
 
 // The context graph lives in Forge SQL (hosted by Atlassian, no data leaves the platform).
 // nodes: one row per person / issue / page / component / label / space
@@ -61,7 +62,16 @@ const MIGRATIONS = [
   ],
 ];
 
-export async function runMigrations() {
+// Forge SQL requests are metered: only touch the migration runner when the schema changed.
+const SCHEMA_KEY = 'schema-version';
+export async function runMigrations({ force = false } = {}) {
+  if (!force && (await kvs.get(SCHEMA_KEY)) === MIGRATIONS.length) return [];
+  const result = await applyMigrations();
+  await kvs.set(SCHEMA_KEY, MIGRATIONS.length);
+  return result;
+}
+
+async function applyMigrations() {
   let runner = migrationRunner;
   for (const [name, ddl] of MIGRATIONS) runner = runner.enqueue(name, ddl);
   await runner.run();
@@ -71,14 +81,38 @@ export async function runMigrations() {
 const toSqlDate = (iso) => (iso ? new Date(iso).toISOString().slice(0, 19).replace('T', ' ') : null);
 const fromRow = (r) => (typeof r === 'string' ? JSON.parse(r) : r);
 
+const CHUNK = 100;
+const chunks = (arr, n = CHUNK) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
+
+// One multi-row statement per 100 nodes (was one request per node).
 export async function upsertNodes(nodes) {
-  for (const n of nodes) {
+  const unique = [...new Map(nodes.map((n) => [n.id, n])).values()];
+  for (const part of chunks(unique)) {
     await sql
       .prepare(
-        `INSERT INTO nodes (id, type, label, props) VALUES (?, ?, ?, ?)
+        `INSERT INTO nodes (id, type, label, props) VALUES ${part.map(() => '(?, ?, ?, ?)').join(', ')}
          ON DUPLICATE KEY UPDATE type = VALUES(type), label = VALUES(label), props = VALUES(props), updated_at = CURRENT_TIMESTAMP`,
       )
-      .bindParams(n.id, n.type, n.label ?? null, JSON.stringify(n.props ?? {}))
+      .bindParams(...part.flatMap((n) => [n.id, n.type, n.label ?? null, JSON.stringify(n.props ?? {})]))
+      .execute();
+  }
+}
+
+// Replace the edges of many items at once: one DELETE per 100 items, one INSERT per 100 edges.
+export async function replaceEdgesForMany(items) {
+  for (const part of chunks(items)) {
+    const ids = part.map((i) => i.itemId);
+    const ph = ids.map(() => '?').join(', ');
+    await sql.prepare(`DELETE FROM edges WHERE (src LIKE 'person:%' AND dst IN (${ph})) OR src IN (${ph})`).bindParams(...ids, ...ids).execute();
+  }
+  const edges = items.flatMap((i) => i.edges);
+  for (const part of chunks(edges)) {
+    await sql
+      .prepare(
+        `INSERT INTO edges (src, dst, rel, weight, last_at, props) VALUES ${part.map(() => '(?, ?, ?, ?, ?, ?)').join(', ')}
+         ON DUPLICATE KEY UPDATE weight = weight + VALUES(weight), last_at = GREATEST(COALESCE(last_at, VALUES(last_at)), COALESCE(VALUES(last_at), last_at)), props = VALUES(props)`,
+      )
+      .bindParams(...part.flatMap((e) => [e.src, e.dst, e.rel, e.weight ?? 1, toSqlDate(e.lastAt), e.props ? JSON.stringify(e.props) : null]))
       .execute();
   }
 }
@@ -86,18 +120,7 @@ export async function upsertNodes(nodes) {
 // Sync is idempotent per item: all edges pointing at the item (and its own outgoing tag edges)
 // are replaced with the freshly collected set.
 export async function replaceEdgesFor(itemId, edges) {
-  // Only person→item edges and the item's own outgoing edges: an epic's re-sync must not drop
-  // the IN_EPIC edges its children point at it.
-  await sql.prepare(`DELETE FROM edges WHERE (dst = ? AND src LIKE 'person:%') OR src = ?`).bindParams(itemId, itemId).execute();
-  for (const e of edges) {
-    await sql
-      .prepare(
-        `INSERT INTO edges (src, dst, rel, weight, last_at, props) VALUES (?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE weight = weight + VALUES(weight), last_at = GREATEST(COALESCE(last_at, VALUES(last_at)), COALESCE(VALUES(last_at), last_at)), props = VALUES(props)`,
-      )
-      .bindParams(e.src, e.dst, e.rel, e.weight ?? 1, toSqlDate(e.lastAt), e.props ? JSON.stringify(e.props) : null)
-      .execute();
-  }
+  return replaceEdgesForMany([{ itemId, edges }]);
 }
 
 export async function clearDemo() {
