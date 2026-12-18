@@ -29,7 +29,6 @@ modules:
       conversationStarters:
         - What is being handed over to me?
         - Who knows the most about the billing epic?
-        - Where is our bus-factor risk?
         - Whose absence would hurt us most?
       actions:
         - baton-get-handover

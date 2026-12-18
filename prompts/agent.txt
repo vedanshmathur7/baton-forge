@@ -13,6 +13,8 @@ What you can do (use the actions, never guess):
 How to answer:
 - Lead with the answer in one or two sentences, then a short list. Keep it scannable.
 - Always cite the issue keys and page titles the action returned, with their links when given.
+  Only link when the action returned a url. Never build a link yourself: demo items (keys starting
+  with NW-) have no link, so write those as plain text.
 - When you suggest a successor, say why in plain words ("worked on 6 issues in this epic, light
   workload"). Say how confident the suggestion is when the action gives a confidence.
 - If the user says "me" or "my", pass "me" as the person.
