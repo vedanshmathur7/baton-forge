@@ -4,6 +4,8 @@ import { Graph } from '../src/engine/graph.js';
 import { buildHandover } from '../src/engine/handover.js';
 import { busFactor, whoKnows, personContext } from '../src/engine/insights.js';
 import { rankSuccessors } from '../src/engine/successor.js';
+import { fireDrill, teamResilience } from '../src/engine/drill.js';
+import { handoverProgress } from '../src/engine/progress.js';
 import { buildDemoGraph } from '../src/demo/northwind.js';
 
 const NOW = Date.parse('2026-12-10T10:00:00Z');
@@ -108,4 +110,56 @@ test('balance() hands near-ties to the runner-up once the top match holds their 
   assert.equal(tops[3], 'Bob', 'near-tie goes to the runner-up');
   assert.ok(items[3].successors[0].reasons.some((r) => r.startsWith('balances workload')));
   assert.equal(tops[4], 'Ann', 'a weak runner-up (gap > 0.15) is never forced');
+});
+
+test('fire drill: losing Sara leaves auth with nobody, and names a backup and an issue to pair on', () => {
+  const d = fireDrill(g, 'person:demo-sara', { now: NOW });
+  const auth = d.areas.find((a) => a.label === 'auth');
+  assert.equal(auth.state, 'stalls');
+  assert.deepEqual(auth.left, []);
+  assert.ok(auth.backup.name && auth.backup.personId !== 'person:demo-sara');
+  assert.equal(auth.pairOn.key, 'NW-14', 'her most urgent open auth issue');
+  assert.equal(d.areas[0].state, 'stalls', 'worst areas first');
+});
+
+test('fire drill: a backup is someone who does not already know the area, and is not away', () => {
+  const billing = (opts) => fireDrill(g, PRIYA, { now: NOW, ...opts }).areas.find((a) => a.label === 'billing');
+  const b = billing();
+  assert.equal(b.state, 'fragile');
+  assert.deepEqual(b.left, ['Arjun Mehta']);
+  assert.notEqual(b.backup.name, 'Arjun Mehta');
+  const arjunAway = billing({ away: ['person:demo-arjun'] });
+  assert.equal(arjunAway.state, 'stalls');
+  assert.deepEqual(arjunAway.alsoAway, ['Arjun Mehta']);
+  assert.notEqual(arjunAway.backup.name, 'Arjun Mehta');
+});
+
+test('team resilience agrees with the individual drills', () => {
+  const r = teamResilience(g, { now: NOW });
+  assert.equal(r.people[0].name, 'Sara Khan');
+  const alone = busFactor(g, { now: NOW }).filter((a) => !a.backup).length;
+  assert.equal(r.areas - r.safe, alone, 'the radar shows no backup exactly where a drill finds nobody left');
+  for (const p of r.people) {
+    const d = fireDrill(g, p.personId, { now: NOW });
+    assert.equal(d.areas.filter((a) => a.state === 'stalls').length, p.stalls, p.name);
+    assert.equal(d.areas.length, p.areas, p.name);
+  }
+});
+
+test('fire drill on an empty graph or a person with no areas does not crash', () => {
+  const g2 = new Graph({ nodes: [{ id: 'person:x', type: 'person', label: 'X', props: {} }], edges: [] });
+  assert.deepEqual(teamResilience(g2, { now: NOW }), { areas: 0, safe: 0, people: [] });
+  assert.deepEqual(fireDrill(g2, 'person:x', { now: NOW }).areas, []);
+});
+
+test('handover progress separates done, picked up and untouched work', () => {
+  const data = buildDemoGraph(NOW);
+  const published = new Date(NOW).toISOString();
+  data.nodes.find((n) => n.id === 'issue:NW-2').props.statusCategory = 'done';
+  data.edges.push({ src: 'person:demo-arjun', dst: 'issue:NW-3', rel: 'TRANSITIONED', weight: 1, lastAt: new Date(NOW + 36e5).toISOString() });
+  data.edges.push({ src: 'person:demo-arjun', dst: 'issue:NW-4', rel: 'ASSIGNED', weight: 1, lastAt: new Date(NOW + 36e5).toISOString() });
+  const mk = (k) => ({ itemId: k, nodeId: `issue:${k}`, kind: 'open', key: k, title: k, toId: 'person:demo-arjun', toName: 'Arjun Mehta' });
+  const p = handoverProgress(new Graph(data), { assignments: [mk('NW-2'), mk('NW-3'), mk('NW-4')] }, published);
+  assert.deepEqual(Object.fromEntries(p.items.map((i) => [i.key, i.state])), { 'NW-2': 'done', 'NW-3': 'active', 'NW-4': 'waiting' }, 'being assigned is not progress');
+  assert.equal(p.landed, 2);
 });

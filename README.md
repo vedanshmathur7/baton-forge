@@ -4,11 +4,11 @@
 
 **Hand over work and knowledge, so nothing gets dropped.**
 
-An Atlassian Forge app for Jira and Confluence: handover packs, explainable successors, a Bus-Factor Radar, a Rovo agent and MCP tools.
+An Atlassian Forge app for Jira and Confluence: handover packs, explainable successors, fire drills, a Bus-Factor Radar, a Rovo agent and MCP tools.
 
 <img src="docs/media/baton-teaser.gif" alt="Baton demo" width="860">
 
-▶ **Demo video:** _YouTube link added at submission_ · Built for **Codegeist 2026** · Category: **Apps for Business Teams**
+▶ **Demo video:** [youtu.be/OK73I0g_KBw](https://youtu.be/OK73I0g_KBw) · Built for **Codegeist 2026** · Category: **Apps for Business Teams**
 
 `Atlassian Forge` · `Rovo agent + actions` · `rovo:mcp` · `Teamwork Graph` · `Forge SQL` · `Runs on Atlassian`
 
@@ -25,11 +25,13 @@ When she's gone, that context goes too. Tickets stall, questions go unanswered, 
 | | |
 |---|---|
 | **Bus-Factor Radar** | Shows which epics and components depend on one person, and who the backup is. Fix it *before* anyone leaves. |
+| **Fire drill** | *"What breaks if Sara is gone tomorrow?"* Shows which areas would have nobody left who knows them, who to train as backup and why, and the open issue to pair on. One click asks the backup in a Jira comment. The team gets one number: how many areas survive losing any one person. |
 | **Handover wizard** | Pick who and why. Baton finds everything they hold: **open work** (by urgency), **people waiting on them** (unanswered @mentions, pending approvals), **knowledge only they hold** (sole-maintainer and stale pages), **recurring duties** (learned from workflow history) and **who to ask**. Every item says *why* it's there. |
 | **Explainable successors** | Each item gets a suggested owner with a confidence label and plain reasons ("worked on 9 related items · same team"). It uses a **Teamwork Graph** team boost, never suggests people who are away, balances near-ties, and warns when one person would inherit too much. |
 | **One-click publish** | Reassigns issues, tells everyone who was waiting who's picking up, and writes a **Confluence handover page**. Changes are made as you and audit-logged. |
-| **Rovo agent "Baton"** | *"What is Priya handing over to me?"* · *"Who knows the ledger?"* · *"Where is our bus-factor risk?"* Answers cite issues and pages. |
-| **MCP tools** | The same four tools work in Claude, Cursor or any MCP client, with an open-source [`skill/SKILL.md`](skill/SKILL.md). |
+| **Handover tracker** | After publishing, see what each new owner has actually picked up, from their Jira and Confluence activity. It doubles as a catch-up for the person coming back. |
+| **Rovo agent "Baton"** | *"What is Priya handing over to me?"* · *"Who knows the ledger?"* · *"Whose absence would hurt us most?"* Answers cite issues and pages. |
+| **MCP tools** | The same five tools work in Claude, Cursor or any MCP client, with an open-source [`skill/SKILL.md`](skill/SKILL.md). |
 
 <p align="center"><img src="docs/media/review.jpg" width="49%"> <img src="docs/media/waiting.jpg" width="49%"></p>
 
@@ -45,12 +47,13 @@ When she's gone, that context goes too. Tickets stall, questions go unanswered, 
 - **Privacy.** Hourly personal-data reporting erases closed accounts from the graph and the audit trail. See [PRIVACY.md](PRIVACY.md).
 
 ### Forge modules used
-`jira:globalPage` · `jira:dashboardGadget` · `rovo:agent` · `action` ×4 · `rovo:mcp` · `sql` · `consumer` (async sync) · `scheduledTrigger` (hourly sync + privacy reporting) · `trigger` (install/upgrade migrations). APIs: Jira REST, Confluence REST v2, **Teamwork Graph** (`atlassianUserInTeams`, `atlassianTeamMembers`).
+`jira:globalPage` · `jira:dashboardGadget` · `rovo:agent` · `action` ×5 · `rovo:mcp` · `sql` · `consumer` (async sync) · `scheduledTrigger` (hourly sync + privacy reporting) · `trigger` (install/upgrade migrations). APIs: Jira REST, Confluence REST v2, **Teamwork Graph** (`atlassianUserInTeams`, `atlassianTeamMembers`).
 
 ## Try it
 1. Install Baton with the installation link (Jira **and** Confluence).
+   If the site picker says "No options", your site has only one of the two: add Confluence (free), or remove `&product=confluence` from the link to install on Jira only.
 2. Open **Jira → Apps → Baton**. On an empty site, click **Load demo team** (Northwind Labs, 7 people). On a real site, click **Scan this site**. It also syncs hourly.
-3. Click **Start a handover** → *Priya Sharma* → review → choose successors → **Publish**.
+3. Click **Run a fire drill** to see who the team depends on most. Then **Start a handover** → *Priya Sharma* → review → choose successors → **Publish** → **See who has what**.
 4. In **Rovo**, pick the **Baton** agent and ask *"Where is our bus-factor risk?"*
 5. MCP (optional): an admin enables **Admin → Apps → Connected apps → baton → Tools** on both installs. Then:
    ```bash
@@ -60,14 +63,14 @@ When she's gone, that context goes too. Tickets stall, questions go unanswered, 
 ## Develop
 ```bash
 npm install
-npm test                 # 13 engine tests on the demo graph
+npm test                 # 18 engine tests on the demo graph
 forge deploy -e development
 forge install -e development --product jira --site <site>.atlassian.net
 forge install -e development --product confluence --site <site>.atlassian.net
 ```
 
 ```
-src/engine/     graph model, handover pack, successor ranking, balancing, bus factor, who-knows (pure, tested)
+src/engine/     graph model, handover pack, successor ranking, balancing, bus factor, fire drill, progress, who-knows (pure, tested)
 src/sync/       Jira + Confluence → graph (comments, mentions, changelog, page versions, links)
 src/store/      Forge SQL schema/migrations, permission filter, privacy erasure
 src/twg/        Teamwork Graph client (teams, team members)

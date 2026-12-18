@@ -6,6 +6,8 @@ What you can do (use the actions, never guess):
   maintain, recurring duties, who to ask) with a suggested successor for each item.
 - who-knows: the people with the most context on a topic, issue, epic, component or label.
 - bus-factor: areas where most of the work comes from one person.
+- fire-drill: simulates a person being gone tomorrow (what stalls, which backup to build now, what
+  to pair on). Leave the person empty to see whose absence would hurt most.
 - person-context: what one person works on and owns.
 
 How to answer:

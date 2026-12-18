@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ForgeReconciler, {
   Box, Stack, Inline, Heading, Text, Button, LoadingButton, ButtonGroup, Select, RadioGroup, DatePicker, Label,
-  Lozenge, Badge, Tag, TagGroup, SectionMessage, EmptyState, Spinner, ProgressTracker, DynamicTable,
-  Tabs, TabList, Tab, TabPanel, Checkbox, Link, xcss,
+  Lozenge, Badge, Tag, TagGroup, SectionMessage, EmptyState, Spinner, ProgressBar, ProgressTracker, DynamicTable,
+  Tabs, TabList, Tab, TabPanel, Checkbox, Link, Strong, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -45,16 +45,19 @@ function Reasons({ reasons = [] }) {
 }
 
 // ── Home ────────────────────────────────────────────────────────────────
-function Home({ status, onStart, onRefresh }) {
+function Home({ status, onStart, onRefresh, onDrill, onProgress }) {
   const [busy, setBusy] = useState(null);
   const [areas, setAreas] = useState(null);
+  const [team, setTeam] = useState(null);
   const stats = status.stats || { nodes: {}, edges: 0 };
   const people = stats.nodes.person || 0;
   const mapped = (stats.nodes.issue || 0) + (stats.nodes.page || 0);
   const sync = status.sync || {};
 
   useEffect(() => {
-    if (mapped) invoke('busFactor', {}).then((a) => setAreas(a.slice(0, 4)));
+    if (!mapped) return;
+    invoke('busFactor', {}).then((a) => setAreas(a.slice(0, 4))).catch(() => setAreas([]));
+    invoke('resilience').then(setTeam).catch(() => setTeam(null));
   }, [mapped]);
 
   const act = async (name, fn) => {
@@ -92,7 +95,7 @@ function Home({ status, onStart, onRefresh }) {
 
       <Inline space="space.200" alignBlock="center">
         <Text>
-          <Badge>{people}</Badge> people · <Badge>{stats.nodes.issue || 0}</Badge> issues · <Badge>{stats.nodes.page || 0}</Badge> pages mapped
+          <Badge>{people}</Badge> people · <Badge max={false}>{stats.nodes.issue || 0}</Badge> issues · <Badge max={false}>{stats.nodes.page || 0}</Badge> pages mapped
         </Text>
         {sync.state === 'running' || sync.state === 'queued' ? (
           <Inline space="space.100" alignBlock="center">
@@ -110,8 +113,20 @@ function Home({ status, onStart, onRefresh }) {
 
       <Box xcss={card}>
         <Stack space="space.150">
-          <Heading size="small">Bus-factor radar</Heading>
-          <Text>Areas where most of the work comes from one person. Fix these before anyone leaves.</Text>
+          <Inline spread="space-between" alignBlock="center">
+            <Heading size="small">Bus-factor radar</Heading>
+            <Button onClick={() => onDrill(team?.people?.[0]?.personId)}>Run a fire drill</Button>
+          </Inline>
+          {team?.areas > 0 && (
+            <Stack space="space.075">
+              <Text>
+                <Strong>{team.safe} of {team.areas}</Strong> areas would still have someone who knows them, whoever left tomorrow.
+                {team.people[0]?.stalls > 0 ? ` Losing ${team.people[0].name} would hurt most.` : ''}
+              </Text>
+              <ProgressBar ariaLabel="Areas that survive any one person leaving" value={team.safe / team.areas} appearance={team.safe === team.areas ? 'success' : 'default'} />
+            </Stack>
+          )}
+          <Text>Areas where most of the work comes from one person:</Text>
           {!areas ? (
             <Spinner />
           ) : areas.length === 0 ? (
@@ -137,7 +152,7 @@ function Home({ status, onStart, onRefresh }) {
         <Stack space="space.100">
           <Heading size="small">Recent handovers</Heading>
           <DynamicTable
-            head={{ cells: [{ key: 'w', content: 'Person' }, { key: 'r', content: 'Reason' }, { key: 'd', content: 'Created' }, { key: 'p', content: 'Page' }] }}
+            head={{ cells: [{ key: 'w', content: 'Person' }, { key: 'r', content: 'Reason' }, { key: 'd', content: 'Created' }, { key: 'p', content: 'Page' }, { key: 's', content: 'Since then' }] }}
             rows={status.handovers.map((h) => ({
               key: h.id,
               cells: [
@@ -145,11 +160,168 @@ function Home({ status, onStart, onRefresh }) {
                 { key: 'r', content: REASONS.find((x) => x.value === h.reason)?.label || h.reason },
                 { key: 'd', content: String(h.created_at).slice(0, 10) },
                 { key: 'p', content: h.result?.page?.url ? <Link href={h.result.page.url} openNewTab>Open</Link> : '—' },
+                { key: 's', content: <Button spacing="compact" onClick={() => onProgress(h.id)}>Check progress</Button> },
               ],
             }))}
           />
         </Stack>
       )}
+    </Stack>
+  );
+}
+
+// ── Fire drill ──────────────────────────────────────────────────────────
+const DRILL = {
+  stalls: ['removed', 'nobody left'],
+  fragile: ['moved', 'one person left'],
+  covered: ['success', 'covered'],
+};
+
+const count = (n, word) => `${n || 'no'} ${word}${n === 1 ? '' : 's'}`;
+
+function DrillView({ people, initialId, onHandover, onBack }) {
+  const [personId, setPersonId] = useState(initialId);
+  const [drill, setDrill] = useState(null);
+  const [failed, setFailed] = useState(null);
+  const [asked, setAsked] = useState({});
+  const options = people.map((p) => ({ label: `${p.name}${p.title ? ` · ${p.title}` : ''}${p.demo ? ' (demo)' : ''}`, value: p.id }));
+
+  useEffect(() => {
+    if (!personId) return undefined;
+    let current = true; // ignore a slow answer for someone picked earlier
+    setDrill(null);
+    setFailed(null);
+    setAsked({});
+    invoke('fireDrill', { personId })
+      .then((d) => current && setDrill(d))
+      .catch((e) => current && setFailed(String(e.message || e)));
+    return () => {
+      current = false;
+    };
+  }, [personId]);
+
+  const ask = async (a) => {
+    setAsked((s) => ({ ...s, [a.id]: 'busy' }));
+    const r = await invoke('askToPair', { key: a.pairOn.key, backupId: a.backup.personId, personName: drill.person.name, area: a.label }).catch((e) => ({ error: String(e.message || e) }));
+    setAsked((s) => ({ ...s, [a.id]: r.ok ? 'done' : r.error || 'failed' }));
+  };
+
+  const isDemo = personId?.includes('demo-');
+  const first = drill?.person.name.split(' ')[0];
+  const awayToo = [...new Set(drill?.areas.flatMap((a) => a.alsoAway) || [])];
+  const stalls = drill?.areas.filter((a) => a.state === 'stalls').length || 0;
+  const fragile = drill?.areas.filter((a) => a.state === 'fragile').length || 0;
+  const title = !drill
+    ? ''
+    : stalls
+      ? `${stalls} area${stalls > 1 ? 's' : ''} would have nobody left who knows ${stalls > 1 ? 'them' : 'it'}`
+      : fragile
+        ? `${fragile} area${fragile > 1 ? 's' : ''} would depend on one person`
+        : 'The team would cope';
+
+  return (
+    <Stack space="space.250">
+      <Stack space="space.050">
+        <Heading size="medium">Fire drill</Heading>
+        <Text>Pick someone. Baton shows what would break if they were gone tomorrow, and who to train now. Running it changes nothing.</Text>
+      </Stack>
+      <Stack space="space.075">
+        <Label labelFor="drill-person">Who is gone tomorrow?</Label>
+        <Select inputId="drill-person" options={options} value={options.find((o) => o.value === personId)} onChange={(o) => setPersonId(o?.value)} placeholder="Search people" />
+      </Stack>
+      {failed && <SectionMessage appearance="error" title="The drill didn’t run"><Text>{failed}</Text></SectionMessage>}
+      {personId && !drill && !failed && <Spinner />}
+      {drill && (
+        <Stack space="space.200">
+          <SectionMessage appearance={stalls ? 'error' : fragile ? 'warning' : 'success'} title={title}>
+            <Text>
+              {awayToo.length > 0 ? `Already away, so not counted: ${awayToo.join(', ')}. ` : ''}
+              {`${drill.person.name} also holds ${count(drill.openWork.length, 'open issue')}, ${count(drill.waiting.length, 'request')} people are waiting on, and ${count(drill.soleDocs.length, 'page')} only they maintain.`}
+            </Text>
+          </SectionMessage>
+          {drill.areas.length > 0 && (
+            <DynamicTable
+              head={{ cells: [{ key: 'a', content: 'Area', width: 24 }, { key: 'w', content: `Without ${first}`, width: 18 }, { key: 'b', content: 'Train as backup', width: 30 }, { key: 'p', content: 'Pair on', width: 28 }] }}
+              rows={drill.areas.map((a) => ({
+                key: a.id,
+                cells: [
+                  { key: 'a', content: <Stack><Text>{`${a.label} (${a.kind})`}</Text><Text size="small">{`${first} holds ${Math.round(a.share * 100)}%`}</Text></Stack> },
+                  { key: 'w', content: <Stack space="space.050"><Inline><Lozenge appearance={DRILL[a.state][0]}>{DRILL[a.state][1]}</Lozenge></Inline>{a.left.length > 0 && <Text size="small">{a.left.slice(0, 2).join(', ')}</Text>}</Stack> },
+                  { key: 'b', content: a.backup ? <Stack><Text><Strong>{a.backup.name}</Strong></Text><Text size="small">{a.backup.reasons.join(' · ')}</Text></Stack> : <Text>{a.state === 'covered' ? 'Not needed' : 'Nobody close enough yet'}</Text> },
+                  {
+                    key: 'p',
+                    content: a.backup && a.pairOn ? (
+                      <Stack space="space.050">
+                        {a.pairOn.url ? <Link href={a.pairOn.url} openNewTab>{`${a.pairOn.key} ${a.pairOn.title}`}</Link> : <Text>{`${a.pairOn.key} ${a.pairOn.title}`}</Text>}
+                        {!isDemo && (asked[a.id] === 'done' ? <Text size="small">Asked in a comment ✓</Text> : (
+                          <Inline><LoadingButton spacing="compact" isLoading={asked[a.id] === 'busy'} onClick={() => ask(a)}>{`Ask ${a.backup.name.split(' ')[0]} to pair`}</LoadingButton></Inline>
+                        ))}
+                        {asked[a.id] && !['busy', 'done'].includes(asked[a.id]) && <Text size="small">{asked[a.id]}</Text>}
+                      </Stack>
+                    ) : '—',
+                  },
+                ],
+              }))}
+            />
+          )}
+          {drill.soleDocs.length > 0 && (
+            <Stack space="space.050">
+              <Heading size="xsmall">{`Ask ${first} to walk someone through`}</Heading>
+              {drill.soleDocs.slice(0, 5).map((k) => (
+                <Text key={k.id}>{k.url ? <Link href={k.url} openNewTab>{k.title}</Link> : k.title}{` (${k.reasons.join(', ')})`}</Text>
+              ))}
+            </Stack>
+          )}
+        </Stack>
+      )}
+      <ButtonGroup>
+        {drill && <Button appearance="primary" onClick={() => onHandover(personId)}>{`They’re really leaving: hand over`}</Button>}
+        <Button appearance="subtle" onClick={onBack}>Back</Button>
+      </ButtonGroup>
+    </Stack>
+  );
+}
+
+// ── Handover progress ───────────────────────────────────────────────────
+const PROGRESS = { done: ['success', 'done'], active: ['inprogress', 'picked up'], waiting: ['default', 'not started'] };
+
+function ProgressView({ id, onBack }) {
+  const [p, setP] = useState(undefined);
+  useEffect(() => {
+    invoke('progress', { id }).then(setP).catch(() => setP(null));
+  }, [id]);
+  if (p === undefined) return <Spinner />;
+  return (
+    <Stack space="space.200">
+      {!p ? (
+        <Text>This handover’s details are no longer available.</Text>
+      ) : (
+        <Stack space="space.200">
+          <Stack space="space.075">
+            <Heading size="medium">{`${p.personName}’s handover: ${p.landed} of ${p.total} picked up`}</Heading>
+            <ProgressBar ariaLabel="Items picked up" value={p.total ? p.landed / p.total : 0} appearance={p.landed === p.total ? 'success' : 'default'} />
+            <Text>
+              {p.demo
+                ? 'Demo items live only in Baton, so they stay “not started”. On real work this follows Jira and Confluence activity by each new owner.'
+                : 'From Jira and Confluence activity by each new owner since the handover. Updated hourly. Also a quick catch-up for the person coming back.'}
+            </Text>
+            {p.pageUrl && <Link href={p.pageUrl} openNewTab>Open the handover page</Link>}
+          </Stack>
+          <DynamicTable
+            head={{ cells: [{ key: 't', content: 'Item', width: 50 }, { key: 'o', content: 'New owner', width: 28 }, { key: 's', content: 'Since then', width: 22 }] }}
+            rowsPerPage={20}
+            rows={p.items.map((i) => ({
+              key: i.itemId,
+              cells: [
+                { key: 't', content: i.url ? <Link href={i.url} openNewTab>{i.key ? `${i.key} ${i.title}` : i.title}</Link> : <Text>{i.key ? `${i.key} ${i.title}` : i.title}</Text> },
+                { key: 'o', content: i.owner },
+                { key: 's', content: i.kind === 'duty' && i.state === 'waiting' ? '—' : <Lozenge appearance={PROGRESS[i.state][0]}>{PROGRESS[i.state][1]}</Lozenge> },
+              ],
+            }))}
+          />
+        </Stack>
+      )}
+      <Inline><Button onClick={onBack}>Back to Baton</Button></Inline>
     </Stack>
   );
 }
@@ -257,6 +429,7 @@ function AssignStep({ handover, items, picks, setPicks, people, onPublish, onBac
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [items, picks, people]);
   const isDemo = handover.person.id.includes('demo-');
+  const noConfluence = spaces?.length === 0;
   const reassigns = isDemo ? 0 : items.filter((i) => i.kind === 'open' && picks[i.id]).length;
   const comments = isDemo ? 0 : items.filter((i) => (i.kind === 'waiting' || i.kind === 'approval') && picks[i.id]).length;
 
@@ -308,8 +481,8 @@ function AssignStep({ handover, items, picks, setPicks, people, onPublish, onBac
       <SectionMessage appearance="warning" title="Nothing changes until you publish">
         <Text>
           {isDemo
-            ? 'This is the demo team, so no Jira issues will change. Publishing creates a real Confluence handover page with every item and its new owner.'
-            : `Publishing will reassign ${reassigns} Jira issue(s), leave a hand-off comment on ${comments} issue(s) where someone is waiting, and create a Confluence handover page. Every change is made under your name and logged.`}
+            ? `This is the demo team, so no Jira issues will change. ${noConfluence ? 'The plan is saved in Baton.' : 'Publishing creates a real Confluence handover page with every item and its new owner.'}`
+            : `Publishing will reassign ${reassigns} Jira issue(s), leave a hand-off comment on ${comments} issue(s) where someone is waiting${noConfluence ? '' : ', and create a Confluence handover page'}. Every change is made under your name and logged.`}
         </Text>
       </SectionMessage>
       <ButtonGroup>
@@ -321,7 +494,7 @@ function AssignStep({ handover, items, picks, setPicks, people, onPublish, onBac
 }
 
 // ── Step 4 ──────────────────────────────────────────────────────────────
-function DoneStep({ result, personName, onHome }) {
+function DoneStep({ result, personName, onHome, onProgress }) {
   return (
     <Stack space="space.200">
       <SectionMessage appearance="success" title={`${personName}’s handover is published`}>
@@ -332,11 +505,17 @@ function DoneStep({ result, personName, onHome }) {
       </SectionMessage>
       {(!result.page || result.page.error) && (
         <SectionMessage appearance="warning" title="The Confluence page wasn’t created">
-          <Text>{result.page?.error || 'Confluence didn’t respond.'} Everything else was published. Pick another space and publish again to get the page.</Text>
+          <Text>
+            {result.page?.error || 'Confluence didn’t respond.'} The handover itself is saved in Baton.{' '}
+            {result.page?.noConfluence ? 'Add Confluence to this site to also get a shareable page.' : 'Pick another space and publish again to get the page.'}
+          </Text>
         </SectionMessage>
       )}
       <Text>Tip: anyone can now ask the Baton agent in Rovo “What did {personName} hand over to me?”</Text>
-      <Button onClick={onHome}>Back to Baton</Button>
+      <ButtonGroup>
+        <Button appearance="primary" onClick={onProgress}>See who has what</Button>
+        <Button appearance="subtle" onClick={onHome}>Back to Baton</Button>
+      </ButtonGroup>
     </Stack>
   );
 }
@@ -355,6 +534,7 @@ function App() {
   const [error, setError] = useState(null);
   const [spaces, setSpaces] = useState(null);
   const [spaceId, setSpaceId] = useState(null);
+  const [view, setView] = useState(null); // null = home / wizard, or { name: 'drill' | 'progress', id }
 
   const refresh = () => invoke('status').then(setStatus).catch((e) => setError(String(e.message || e)));
   useEffect(() => {
@@ -367,18 +547,49 @@ function App() {
     return () => clearTimeout(t);
   }, [status]);
 
-  const start = async () => {
-    setPeople(await invoke('people'));
-    setForm({ reason: 'leave' });
-    setStep(0);
+  const fail = (e) => setError(String(e?.message || e));
+
+  const start = async (personId) => {
+    try {
+      const list = await invoke('people');
+      setPeople(list);
+      setError(null);
+      setPicks({});
+      setForm({ reason: 'leave', personId, personName: list.find((p) => p.id === personId)?.name });
+      setView(null);
+      setStep(0);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const drill = async (personId) => {
+    try {
+      setPeople(await invoke('people'));
+      setError(null);
+      setView({ name: 'drill', id: personId });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const progress = (id) => {
+    setStep(-1);
+    setView({ name: 'progress', id });
   };
 
   const review = async () => {
     setStep(1);
     setHandover(null);
-    const h = await invoke('handover', { personId: form.personId });
-    setHandover(h);
-    setIncluded({});
+    setPicks({});
+    try {
+      setHandover(await invoke('handover', { personId: form.personId }));
+      setError(null);
+      setIncluded({});
+    } catch (e) {
+      fail(e);
+      setStep(0);
+    }
   };
 
   const assignable = handover ? ['openWork', 'hiddenCommitments', 'knowledge', 'recurringDuties'].flatMap((k) => handover.sections[k]).filter((i) => included[i.id] !== false) : [];
@@ -419,7 +630,9 @@ function App() {
 
   const home = () => {
     setStep(-1);
+    setView(null);
     setResult(null);
+    setError(null);
     refresh();
   };
 
@@ -433,8 +646,12 @@ function App() {
         {error && <SectionMessage appearance="error" title="Something went wrong"><Text>{error}</Text></SectionMessage>}
         {!status ? (
           <Spinner size="large" />
+        ) : view?.name === 'drill' ? (
+          <DrillView people={people} initialId={view.id} onHandover={start} onBack={home} />
+        ) : view?.name === 'progress' ? (
+          <ProgressView id={view.id} onBack={home} />
         ) : step < 0 ? (
-          <Home status={status} onStart={start} onRefresh={refresh} />
+          <Home status={status} onStart={() => start()} onRefresh={refresh} onDrill={drill} onProgress={progress} />
         ) : (
           <Stack space="space.300">
             <ProgressTracker items={STEPS.map((label, i) => ({ id: label, label, percentageComplete: i < step ? 100 : 0, status: i < step ? 'visited' : i === step ? 'current' : 'unvisited' }))} />
@@ -443,7 +660,7 @@ function App() {
               <Inline space="space.100" alignBlock="center"><Spinner /><Text>Mapping {form.personName}’s work, conversations and pages…</Text></Inline>
             ))}
             {step === 2 && <AssignStep handover={handover} items={assignable} picks={picks} setPicks={setPicks} people={people} onPublish={publish} onBack={() => setStep(1)} publishing={publishing} spaces={spaces} spaceId={spaceId} setSpaceId={setSpaceId} />}
-            {step === 3 && result && <DoneStep result={result} personName={form.personName} onHome={home} />}
+            {step === 3 && result && <DoneStep result={result} personName={form.personName} onHome={home} onProgress={() => progress(result.id)} />}
           </Stack>
         )}
       </Stack>

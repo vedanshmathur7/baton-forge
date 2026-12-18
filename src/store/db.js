@@ -199,6 +199,13 @@ export async function listHandovers() {
   return r.rows.map((x) => ({ ...x, result: fromRow(x.result) }));
 }
 
+export async function getHandover(id) {
+  const r = await sql.prepare('SELECT id, person_id, reason, start_date, end_date, plan, result, created_at FROM handovers WHERE id = ?').bindParams(id).execute();
+  const x = r.rows[0];
+  if (!x) return null;
+  return { ...x, plan: fromRow(x.plan), result: fromRow(x.result), createdAt: new Date(`${String(x.created_at).replace(' ', 'T').replace(/Z$/, '')}Z`).toISOString() };
+}
+
 export async function audit(handoverId, action, itemId, fromId, toId, actor) {
   await sql
     .prepare('INSERT INTO audit_log (handover_id, action, item_id, from_id, to_id, actor) VALUES (?, ?, ?, ?, ?, ?)')

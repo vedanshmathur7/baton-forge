@@ -5,7 +5,7 @@ description: Use Baton's MCP tools to answer "who holds what" questions in Jira 
 
 # Baton: context handover for Jira and Confluence
 
-Baton keeps a permission-aware context graph of who works on what in your Atlassian site. It exposes four MCP tools. Every answer is filtered by the calling user's own Jira/Confluence permissions.
+Baton keeps a permission-aware context graph of who works on what in your Atlassian site. It exposes five MCP tools. Every answer is filtered by the calling user's own Jira/Confluence permissions.
 
 ## Tools
 | Tool | Use it when | Input |
@@ -13,6 +13,7 @@ Baton keeps a permission-aware context graph of who works on what in your Atlass
 | `baton-get-handover` | Someone is leaving, going on leave, or changing teams; "what is X holding?" | `person`: name, accountId or `me` |
 | `baton-who-knows` | "Who knows about billing / NW-12 / the auth component?" | `topic`: issue key, epic, component, label or free text |
 | `baton-bus-factor` | "Where are we exposed if someone leaves?" | `project` (optional): Jira project key |
+| `baton-fire-drill` | "What breaks if X leaves tomorrow?", "Whose absence would hurt us most?" | `person` (optional): leave empty for the whole team |
 | `baton-person-context` | "What does X work on and own?" | `person` |
 
 ## How to answer well
@@ -26,6 +27,7 @@ Baton keeps a permission-aware context graph of who works on what in your Atlass
 ## Example prompts
 - "Priya is going on leave tomorrow. What is she holding, and who should take each piece?"
 - "Who knows the most about the ledger migration?"
+- "What would stall if Sara left tomorrow, and who should we train now?"
 - "Show our top bus-factor risks in project NW."
 
 ## Setup (Claude Code)

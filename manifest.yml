@@ -30,11 +30,13 @@ modules:
         - What is being handed over to me?
         - Who knows the most about the billing epic?
         - Where is our bus-factor risk?
+        - Whose absence would hurt us most?
       actions:
         - baton-get-handover
         - baton-who-knows
         - baton-bus-factor
         - baton-person-context
+        - baton-fire-drill
 
   rovo:mcp:
     - key: baton-mcp
@@ -44,6 +46,7 @@ modules:
         - baton-who-knows
         - baton-bus-factor
         - baton-person-context
+        - baton-fire-drill
 
   action:
     - key: baton-get-handover
@@ -99,6 +102,20 @@ modules:
           type: string
           required: true
           description: Display name or Atlassian accountId.
+    - key: baton-fire-drill
+      name: Fire drill
+      function: action-fire-drill
+      actionVerb: GET
+      description: |
+        Simulates one person being gone tomorrow: which areas would have nobody (or only one
+        person) left who knows them, which backup to build now and the open issue to pair on.
+        Without a person, returns whose absence would hurt the team most.
+      inputs:
+        person:
+          title: Person
+          type: string
+          required: false
+          description: Display name or Atlassian accountId. Leave empty for the whole team.
 
   # ── Storage (graph lives here: nodes + edges) ─────────────────────────
   sql:
@@ -137,6 +154,8 @@ modules:
       handler: index.busFactorAction
     - key: action-person-context
       handler: index.personContextAction
+    - key: action-fire-drill
+      handler: index.fireDrillAction
     - key: sync-worker
       handler: index.syncWorker
       timeoutSeconds: 900

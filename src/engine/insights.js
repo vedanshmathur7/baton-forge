@@ -1,7 +1,7 @@
 import { ACTIVITY_WEIGHT, DAY, name, isHuman } from './graph.js';
 
 // Activity of every person on a set of items, weighted by edge type.
-function activityBy(g, itemIds, since) {
+export function activityBy(g, itemIds, since) {
   const per = new Map();
   for (const id of itemIds) {
     for (const e of g.inEdges(id)) {
@@ -19,15 +19,15 @@ function activityBy(g, itemIds, since) {
   return per;
 }
 
-// Bus factor per epic and component: how much of the recent activity comes from one person.
-export function busFactor(g, { now = Date.now(), project, minActivity = 5 } = {}) {
-  const since = now - 90 * DAY;
+// Someone "knows" an area when they did a meaningful part of its recent activity: at least
+// 3 points (about two comments) and 10% of the total. The radar and the fire drill share this rule.
+export const knowsArea = (p, total) => p.score >= 3 && p.score / total >= 0.1;
+
+// Areas of work: every epic (with its issues) and every component.
+export function listAreas(g, project) {
   const areas = [];
-
   const inProject = (issueId) => !project || g.node(issueId)?.props?.project === project;
-
-  const epics = g.ofType('issue').filter((n) => g.inEdges(n.id, 'IN_EPIC').length && inProject(n.id));
-  for (const epic of epics) {
+  for (const epic of g.ofType('issue').filter((n) => g.inEdges(n.id, 'IN_EPIC').length && inProject(n.id))) {
     const items = [epic.id, ...g.inEdges(epic.id, 'IN_EPIC').map((e) => e.src)];
     areas.push({ id: epic.id, kind: 'epic', label: epic.props?.summary || epic.label, items });
   }
@@ -35,6 +35,13 @@ export function busFactor(g, { now = Date.now(), project, minActivity = 5 } = {}
     const items = g.inEdges(c.id, 'HAS_COMPONENT').map((e) => e.src).filter(inProject);
     if (items.length) areas.push({ id: c.id, kind: 'component', label: c.label, items });
   }
+  return areas;
+}
+
+// Bus factor per epic and component: how much of the recent activity comes from one person.
+export function busFactor(g, { now = Date.now(), project, minActivity = 5 } = {}) {
+  const since = now - 90 * DAY;
+  const areas = listAreas(g, project);
 
   return areas
     .map((a) => {
@@ -51,7 +58,7 @@ export function busFactor(g, { now = Date.now(), project, minActivity = 5 } = {}
         items: a.items.length,
         people: ranked.length,
         top: { personId: topId, name: name(g, topId), share: Math.round(share * 100) / 100 },
-        backup: ranked[1] ? { personId: ranked[1][0], name: name(g, ranked[1][0]) } : null,
+        backup: ranked[1] && knowsArea(ranked[1][1], total) ? { personId: ranked[1][0], name: name(g, ranked[1][0]) } : null,
         risk: share >= 0.7 ? 'high' : share >= 0.5 ? 'medium' : 'low',
       };
     })

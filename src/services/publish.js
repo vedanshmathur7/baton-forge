@@ -45,6 +45,33 @@ async function handoffComment(key, accountId, personName) {
   if (!res.ok) throw new Error(`Comment on ${key} failed: ${res.status}`);
 }
 
+// Asks the new backup to pair with the person who holds an area (from the fire drill).
+export async function askToPair({ key, backupId, personName, area }, actorAccountId) {
+  const to = accountOf(backupId);
+  if (!to || !key) return { demo: true };
+  const body = {
+    type: 'doc',
+    version: 1,
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'mention', attrs: { id: to } },
+          { type: 'text', text: ` could you pair with ${personName} on this one? Very few people know “${area}” today, and this is a good issue to learn it on. (Suggested by a Baton fire drill.)` },
+        ],
+      },
+    ],
+  };
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${key}/comment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body }),
+  });
+  if (!res.ok) return { error: `Jira returned ${res.status} for ${key}.` };
+  await audit('fire-drill', 'asked-to-pair', `issue:${key}`, null, backupId, actorAccountId);
+  return { ok: true };
+}
+
 async function firstSpaceId() {
   const res = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=1&type=global`, { headers: { Accept: 'application/json' } });
   if (!res.ok) return null;
@@ -79,7 +106,7 @@ function pageBody(plan, handover) {
 
 async function createPage(plan, handover) {
   const spaceId = plan.spaceId || (await firstSpaceId());
-  if (!spaceId) return null;
+  if (!spaceId) return { error: 'This site has no Confluence space you can write to.', noConfluence: true };
   const base = `Handover: ${plan.personName} · ${new Date().toISOString().slice(0, 10)}`;
   // Confluence titles are unique per space: a second handover on the same day gets "(2)", "(3)"…
   for (let n = 1; n <= 6; n++) {
@@ -133,7 +160,11 @@ export async function publishHandover(plan, handover, actorAccountId) {
     }
   }
 
-  result.page = await createPage(plan, handover);
+  // Jira changes are already made at this point, so a Confluence problem must never lose the record.
+  result.page = await createPage(plan, handover).catch((e) => {
+    console.warn('Confluence page create threw', String(e.message || e));
+    return { error: 'Confluence isn’t available on this site.', noConfluence: true };
+  });
   await saveHandover({ id, personId: plan.personId, reason: plan.reason, startDate: plan.startDate, endDate: plan.endDate, status: 'published', plan, result, createdBy: actorAccountId });
   return { id, ...result };
 }

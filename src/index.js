@@ -4,11 +4,13 @@ import { kvs } from '@forge/kvs';
 import { Graph } from './engine/graph.js';
 import { buildHandover } from './engine/handover.js';
 import { busFactor, whoKnows, personContext } from './engine/insights.js';
+import { fireDrill, teamResilience } from './engine/drill.js';
+import { handoverProgress } from './engine/progress.js';
 import { buildDemoGraph } from './demo/northwind.js';
-import { reportablePeople, erasePerson, awayPeople, runMigrations, loadGraph, upsertNodes, replaceEdgesForMany, clearDemo, graphStats, listHandovers } from './store/db.js';
+import { reportablePeople, erasePerson, awayPeople, runMigrations, loadGraph, upsertNodes, replaceEdgesForMany, clearDemo, graphStats, listHandovers, getHandover } from './store/db.js';
 import { filterHandover, viewerFilter } from './store/permissions.js';
 import { runSync, STATUS_KEY } from './sync/run.js';
-import { publishHandover } from './services/publish.js';
+import { publishHandover, askToPair } from './services/publish.js';
 import { probe as twgProbe, teammatesOf } from './twg/client.js';
 import api, { route, privacy } from '@forge/api';
 
@@ -135,8 +137,11 @@ ui.define('handover', async ({ payload }) => {
 
 // Confluence spaces the current user can write the handover page into.
 ui.define('spaces', async () => {
-  const res = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?type=global&status=current&limit=50&sort=name`, { headers: { Accept: 'application/json' } });
-  if (!res.ok) return [];
+  const res = await api
+    .asUser()
+    .requestConfluence(route`/wiki/api/v2/spaces?type=global&status=current&limit=50&sort=name`, { headers: { Accept: 'application/json' } })
+    .catch(() => null); // Jira-only site
+  if (!res?.ok) return [];
   return ((await res.json()).results || []).map((s) => ({ id: s.id, key: s.key, name: s.name }));
 });
 
@@ -151,6 +156,44 @@ ui.define('busFactor', async ({ payload }) => {
   const areas = busFactor(g, { project: payload?.project });
   const can = await viewerFilter(areas.map((a) => a.id));
   return areas.filter((a) => can(a.id));
+});
+
+// Runs a fire drill and keeps only what the viewer may see.
+async function drillFor(g, personId) {
+  const teammates = personId.includes('demo-') ? null : await teammatesOf(personId.replace(/^person:/, ''));
+  const away = (await awayPeople()).filter((id) => id !== personId);
+  const d = fireDrill(g, personId, { away, teammates: teammates || undefined });
+  const lists = ['soleDocs', 'openWork', 'waiting'];
+  const can = await viewerFilter([...d.areas.flatMap((a) => [a.id, a.pairOn?.nodeId]), ...lists.flatMap((k) => d[k].map((i) => i.nodeId))].filter(Boolean));
+  d.areas = d.areas.filter((a) => can(a.id)).map((a) => (a.pairOn && !can(a.pairOn.nodeId) ? { ...a, pairOn: null } : a));
+  for (const k of lists) d[k] = d[k].filter((i) => can(i.nodeId));
+  return d;
+}
+
+ui.define('resilience', async () => {
+  const r = teamResilience(await graph());
+  return { areas: r.areas, safe: r.safe, people: r.people.map(({ areaIds, ...p }) => p) };
+});
+
+ui.define('fireDrill', async ({ payload }) => drillFor(await graph(), payload.personId));
+
+ui.define('askToPair', async ({ payload, context }) => askToPair(payload, context.accountId));
+
+// What happened to a published handover since: done, being worked on, or still waiting.
+ui.define('progress', async ({ payload }) => {
+  const h = await getHandover(payload.id);
+  if (!h?.plan?.assignments) return null;
+  const p = handoverProgress(await graph(), h.plan, h.createdAt);
+  const can = await viewerFilter(p.items.map((i) => i.nodeId).filter(Boolean));
+  const items = p.items.filter((i) => !i.nodeId || can(i.nodeId));
+  return {
+    personName: h.plan.personName,
+    demo: h.person_id.includes('demo-'),
+    total: items.length,
+    landed: items.filter((i) => i.state !== 'waiting').length,
+    items,
+    pageUrl: h.result?.page?.url,
+  };
 });
 
 export const resolver = ui.getDefinitions();
@@ -239,4 +282,34 @@ export const personContextAction = async (payload) => {
   const can = await viewerFilter(c.work.map((w) => w.id));
   c.work = c.work.filter((w) => can(w.id));
   return c;
+};
+
+export const fireDrillAction = async (payload) => {
+  const { g, empty } = await actionGraph('fire-drill', payload);
+  if (empty) return empty;
+  const team = teamResilience(g);
+  const summary = { areasMapped: team.areas, areasThatSurviveAnyOnePersonLeaving: team.safe };
+  if (!payload.person) {
+    return { ...summary, whoseAbsenceHurtsMost: team.people.slice(0, 5).map((p) => ({ person: p.name, areasLeftWithNobody: p.stalls, areasTheyKnow: p.areas })) };
+  }
+  const p = findPerson(g, payload.person, payload.context?.accountId);
+  if (!p) return { error: `No person matching "${payload.person}" in Baton's graph.` };
+  const d = await drillFor(g, p.id);
+  const meaning = { stalls: 'nobody left who knows it', fragile: 'only one person left who knows it', covered: 'covered' };
+  return {
+    ...summary,
+    person: d.person.name,
+    areas: d.areas.slice(0, 10).map((a) => ({
+      area: `${a.kind}: ${a.label}`,
+      ifTheyLeave: meaning[a.state],
+      stillKnownBy: a.left,
+      alreadyAway: a.alsoAway.length ? a.alsoAway : undefined,
+      backupToBuildNow: a.backup ? `${a.backup.name} (${a.backup.reasons.join(', ')})` : undefined,
+      pairOn: a.pairOn ? `${a.pairOn.key} ${a.pairOn.title}` : undefined,
+      url: a.pairOn?.url,
+    })),
+    pagesOnlyTheyMaintain: d.soleDocs.map((k) => k.title),
+    openWork: d.openWork.length,
+    peopleWaitingOnThem: d.waiting.length,
+  };
 };
