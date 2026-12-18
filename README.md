@@ -8,7 +8,7 @@ An Atlassian Forge app for Jira and Confluence: handover packs, explainable succ
 
 <img src="docs/media/baton-teaser.gif" alt="Baton demo" width="860">
 
-▶ **Demo video:** [youtu.be/OK73I0g_KBw](https://youtu.be/OK73I0g_KBw) · Built for **Codegeist 2026** · Category: **Apps for Business Teams**
+▶ **Demo video:** [youtu.be/3dEhKEpP03I](https://youtu.be/3dEhKEpP03I) · Built for **Codegeist 2026** · Category: **Apps for Business Teams**
 
 `Atlassian Forge` · `Rovo agent + actions` · `rovo:mcp` · `Teamwork Graph` · `Forge SQL` · `Runs on Atlassian`
 
@@ -33,6 +33,7 @@ When she's gone, that context goes too. Tickets stall, questions go unanswered, 
 | **Rovo agent "Baton"** | *"What is Priya handing over to me?"* · *"Who knows the ledger?"* · *"Whose absence would hurt us most?"* Answers cite issues and pages. |
 | **MCP tools** | The same five tools work in Claude, Cursor or any MCP client, with an open-source [`skill/SKILL.md`](skill/SKILL.md). |
 
+<p align="center"><img src="docs/media/fire-drill.jpg" width="98%"></p>
 <p align="center"><img src="docs/media/review.jpg" width="49%"> <img src="docs/media/waiting.jpg" width="49%"></p>
 
 ## How it works
@@ -53,7 +54,7 @@ When she's gone, that context goes too. Tickets stall, questions go unanswered, 
 1. Install Baton with the installation link (Jira **and** Confluence).
    If the site picker says "No options", your site has only one of the two: add Confluence (free), or remove `&product=confluence` from the link to install on Jira only.
 2. Open **Jira → Apps → Baton**. On an empty site, click **Load demo team** (Northwind Labs, 7 people). On a real site, click **Scan this site**. It also syncs hourly.
-3. Click **Run a fire drill** to see who the team depends on most. Then **Start a handover** → *Priya Sharma* → review → choose successors → **Publish** → **See who has what**.
+3. Click **Run a fire drill** to see who the team depends on most. Pick *Sara Khan (demo)* if it opens on someone else. Then **Start a handover** → *Priya Sharma* → review → choose successors → **Publish** → **See who has what**.
 4. In **Rovo**, pick the **Baton** agent and ask *"Where is our bus-factor risk?"*
 5. MCP (optional): an admin enables **Admin → Apps → Connected apps → baton → Tools** on both installs. Then:
    ```bash
